@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>비 오는 날 고양이 집 가기</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="game-wrapper">
+    <!-- 위쪽 정보 표시줄 -->
+    <header class="hud">
+      <div class="hud-item">
+        <span class="label">스테이지</span>
+        <span id="hud-stage" class="value">1 / 10</span>
+      </div>
+      <div class="hud-item">
+        <span class="label">난이도</span>
+        <span id="hud-difficulty" class="value">1단계</span>
+      </div>
+      <div class="hud-item">
+        <span class="label">남은 시간</span>
+        <span id="hud-time" class="value">05:00</span>
+      </div>
+      <div class="hud-progress">
+        <span class="label">집까지 거리</span>
+        <div class="progress-bar">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+      </div>
+      <button id="btn-home" class="btn-small" title="처음 화면으로">처음으로</button>
+    </header>
+
+    <!-- 게임이 그려지는 도화지 -->
+    <div class="canvas-container">
+      <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+      <!-- 시작 화면 -->
+      <div id="screen-start" class="overlay">
+        <div class="card">
+          <h1>🐱 비 오는 날 고양이 집 가기</h1>
+          <p class="subtitle">비와 물웅덩이, 번개를 피해서 오른쪽 고양이 집으로 가자!</p>
+
+          <div class="difficulty-box">
+            <p class="box-title">난이도를 골라주세요 (1 ~ 5단계)</p>
+            <div class="difficulty-buttons" id="difficulty-buttons">
+              <button class="diff-btn active" data-diff="1">1단계<br><small>아주 쉬움</small></button>
+              <button class="diff-btn" data-diff="2">2단계<br><small>쉬움</small></button>
+              <button class="diff-btn" data-diff="3">3단계<br><small>보통</small></button>
+              <button class="diff-btn" data-diff="4">4단계<br><small>어려움</small></button>
+              <button class="diff-btn" data-diff="5">5단계<br><small>아주 어려움</small></button>
+            </div>
+            <button id="btn-easy-mode" class="diff-btn" style="margin-top: 10px; width: 100%; padding: 8px;">🌱 이지 모드: 꺼짐</button>
+          </div>
+
+          <div class="controls-info">
+            <span><strong>A / ◀</strong> 왼쪽</span>
+            <span><strong>D / ▶</strong> 오른쪽</span>
+            <span><strong>스페이스바</strong> 점프</span>
+          </div>
+
+          <div class="mp-box">
+            <div class="mp-row">
+              <input id="mp-nickname" type="text" maxlength="12" placeholder="내 고양이 이름 (예: 나비)" value="고양이" />
+              <button id="btn-create-room" class="btn-primary mp-btn">방 만들기</button>
+            </div>
+            <div class="mp-row">
+              <input id="mp-room-code" type="text" maxlength="4" placeholder="방 코드 4자리" style="text-transform: uppercase;" />
+              <button id="btn-join-room" class="btn-primary mp-btn" style="background: linear-gradient(135deg, #10b981, #059669);">방 참가</button>
+              <button id="btn-refresh-rooms" class="btn-small" title="방 목록 새로고침">🔄</button>
+            </div>
+            <div id="mp-room-list" class="mp-room-list hidden"></div>
+            <p id="mp-status-msg" class="mp-status-msg"></p>
+          </div>
+
+          <button id="btn-start" class="btn-primary">혼자 하기 (싱글)</button>
+          <p style="margin-top: 16px; font-size: 17px; font-weight: 700; color: #38bdf8;">게임제작자 : 정시우 (예당 초등학교 4학년)</p>
+        </div>
+      </div>
+
+      <!-- 멀티플레이 대기실 화면 -->
+      <div id="screen-lobby" class="overlay hidden">
+        <div class="card">
+          <h2>🐾 멀티플레이 대기실</h2>
+          <p class="subtitle">방 코드: <strong id="lobby-room-code" class="room-code-badge">----</strong></p>
+          <p id="lobby-settings-info" style="font-size: 13px; color: #94a3b8; margin-bottom: 12px;"></p>
+          <div class="lobby-color-picker">
+            <span style="font-size: 13px; color: #cbd5e1; margin-right: 6px;">내 고양이 색:</span>
+            <button class="color-pick-btn" data-color="0" style="background: #fb923c;" title="주황"></button>
+            <button class="color-pick-btn" data-color="1" style="background: #38bdf8;" title="하늘"></button>
+            <button class="color-pick-btn" data-color="2" style="background: #4ade80;" title="초록"></button>
+            <button class="color-pick-btn" data-color="3" style="background: #f472b6;" title="분홍"></button>
+          </div>
+          <div id="lobby-stage-box" class="lobby-stage-box">
+            <label for="lobby-stage-select" style="font-size: 13px; color: #cbd5e1; margin-right: 6px;">시작 스테이지:</label>
+            <select id="lobby-stage-select" class="lobby-stage-select">
+              <option value="1">1스테이지 (지구)</option>
+              <option value="2">2스테이지 (지구)</option>
+              <option value="3">3스테이지 (지구)</option>
+              <option value="4">4스테이지 (지옥 😈)</option>
+              <option value="5">5스테이지 (지옥)</option>
+              <option value="6">6스테이지 (지옥)</option>
+              <option value="7">7스테이지 (우주 🚀)</option>
+              <option value="8">8스테이지 (우주 🕳️)</option>
+              <option value="9">9스테이지 (우주 ☄️)</option>
+              <option value="10">10스테이지 (마왕성 🏰)</option>
+              <option value="11">프리즘 시티 🌈</option>
+            </select>
+          </div>
+          <div id="lobby-player-list" class="lobby-player-list"></div>
+          <div style="display: flex; gap: 10px; justify-content: center; margin-top: 16px;">
+            <button id="btn-lobby-start" class="btn-primary">게임 시작!</button>
+            <button id="btn-lobby-leave" class="btn-small" style="padding: 12px 18px;">방 나가기</button>
+          </div>
+          <p id="lobby-wait-msg" class="subtitle hidden" style="margin-top: 10px; margin-bottom: 0; font-size: 13px;">방장이 게임을 시작할 때까지 기다려 주세요...</p>
+        </div>
+      </div>
+
+      <!-- F1 스테이지 선택 팝업 -->
+      <div id="screen-stage-select" class="overlay hidden">
+        <div class="card">
+          <h2>🔧 스테이지 선택 (테스트용)</h2>
+          <p class="subtitle">원하는 스테이지를 골라서 바로 시작하세요!</p>
+          <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 18px;">
+            <button class="btn-primary stage-select-btn" data-stage="1" style="font-size: 15px; padding: 10px;">1스테이지 (지구)</button>
+            <button class="btn-primary stage-select-btn" data-stage="2" style="font-size: 15px; padding: 10px;">2스테이지 (지구)</button>
+            <button class="btn-primary stage-select-btn" data-stage="3" style="font-size: 15px; padding: 10px;">3스테이지 (지구)</button>
+            <button class="btn-primary stage-select-btn" data-stage="4" style="font-size: 15px; padding: 10px; background: linear-gradient(135deg, #ef4444, #991b1b);">4스테이지 (지옥 😈)</button>
+            <button class="btn-primary stage-select-btn" data-stage="5" style="font-size: 15px; padding: 10px; background: linear-gradient(135deg, #b91c1c, #450a0a);">5스테이지 (지옥)</button>
+            <button class="btn-primary stage-select-btn" data-stage="6" style="font-size: 15px; padding: 10px; background: linear-gradient(135deg, #991b1b, #2a0808);">6스테이지 (지옥)</button>
+            <button class="btn-primary stage-select-btn" data-stage="7" style="font-size: 15px; padding: 10px; background: linear-gradient(135deg, #6366f1, #312e81);">7스테이지 (우주 🚀)</button>
+            <button class="btn-primary stage-select-btn" data-stage="8" style="font-size: 15px; padding: 10px; background: linear-gradient(135deg, #4c1d95, #020617);">8스테이지 (우주 🕳️)</button>
+            <button class="btn-primary stage-select-btn" data-stage="9" style="font-size: 15px; padding: 10px; background: linear-gradient(135deg, #312e81, #000000);">9스테이지 (우주 ☄️)</button>
+            <button class="btn-primary stage-select-btn" data-stage="10" style="font-size: 15px; padding: 10px; background: linear-gradient(135deg, #7f1d1d, #000000);">10스테이지 (마왕성 🏰)</button>
+            <button class="btn-primary stage-select-btn" data-stage="11" style="font-size: 15px; padding: 10px; grid-column: span 2; background: linear-gradient(135deg, #ec4899, #8b5cf6);">프리즘 시티 🌈</button>
+          </div>
+          <button id="btn-close-stage-select" class="btn-small">닫기</button>
+        </div>
+      </div>
+
+      <!-- 직업 선택 팝업 (마왕성 입장 시) -->
+      <div id="screen-job-select" class="overlay hidden">
+        <div class="card">
+          <h2>⚔️ 직업을 선택하세요!</h2>
+          <p class="subtitle">마왕성에서 싸울 고양이의 직업을 골라주세요!</p>
+          <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;">
+            <button class="btn-primary job-select-btn" data-job="mage" style="font-size: 15px; padding: 12px; background: linear-gradient(135deg, #3b82f6, #1d4ed8);">🧙‍♂️ 마법사<br><small>원거리 마법 공격</small></button>
+            <button class="btn-primary job-select-btn" data-job="assassin" style="font-size: 15px; padding: 12px; background: linear-gradient(135deg, #1e293b, #dc2626);">🥷 암살자<br><small>근접 + 텔레포트 궁극기</small></button>
+            <button class="btn-primary job-select-btn" data-job="warrior" style="font-size: 15px; padding: 12px; background: linear-gradient(135deg, #d97706, #92400e);">⚔️ 전사<br><small>강력한 근접 대검 공격</small></button>
+            <button class="btn-primary job-select-btn" data-job="archer" style="font-size: 15px; padding: 12px; background: linear-gradient(135deg, #15803d, #166534);">🏹 궁수<br><small>원거리 활 + 5발 연사</small></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 스테이지 성공 화면 -->
+      <div id="screen-clear" class="overlay hidden">
+        <div class="card">
+          <h2 id="clear-title">🎉 스테이지 성공!</h2>
+          <p id="clear-desc" class="subtitle">고양이가 무사히 도착했어요!</p>
+          <button id="btn-next" class="btn-primary">다음 스테이지로!</button>
+        </div>
+      </div>
+
+      <!-- 모든 스테이지 클리어 화면 -->
+      <div id="screen-victory" class="overlay hidden">
+        <div class="card">
+          <h2>🏠 축하해요! 집에 도착했어요!</h2>
+          <p class="subtitle">1~10스테이지(지구, 지옥, 우주, 마왕성)를 모두 통과했어요! 정말 대단해요!</p>
+          <button id="btn-replay" class="btn-primary">다시 하기</button>
+          <button id="btn-hidden-boss" class="btn-primary" style="margin-left: 10px; background: linear-gradient(135deg, #ec4899, #8b5cf6);">히든보스 잡기 🌈</button>
+          <button id="btn-ending" class="btn-primary hidden" style="margin-left: 10px; background: linear-gradient(135deg, #f59e0b, #d97706);">엔딩 보기 🎬</button>
+        </div>
+      </div>
+
+      <!-- 최종 엔딩 화면 -->
+      <div id="screen-ending" class="overlay hidden">
+        <div class="card">
+          <h1 style="font-size: 44px; color: #fde047; margin-bottom: 12px;">THE END</h1>
+          <p class="subtitle">비 오는 날 고양이 집 가기 대모험을 완벽하게 클리어했어요!<br>플레이해 주셔서 감사합니다! 🐱🌈🐉</p>
+          <p style="margin-bottom: 20px; font-size: 16px; font-weight: 700; color: #38bdf8;">게임제작자 : 정시우 (예당 초등학교 4학년)</p>
+          <button id="btn-ending-replay" class="btn-primary">처음부터 다시 하기</button>
+        </div>
+      </div>
+
+      <!-- 시간 초과 화면 -->
+      <div id="screen-timeout" class="overlay hidden">
+        <div class="card">
+          <h2>⏰ 시간이 다 되었어요!</h2>
+          <p class="subtitle">5분이 지났어요. 다시 도전해 볼까요?</p>
+          <button id="btn-timeout-replay" class="btn-primary">다시 도전!</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 모바일용 터치 버튼 -->
+    <div class="touch-controls">
+      <div id="joypad-base" class="joypad-base">
+        <div id="joypad-knob" class="joypad-knob"></div>
+      </div>
+      <div class="touch-fn-group">
+        <button id="touch-f1" class="touch-btn touch-fn">F1</button>
+        <button id="touch-f2" class="touch-btn touch-fn">F2</button>
+        <button id="touch-f3" class="touch-btn touch-fn">F3</button>
+      </div>
+      <div class="touch-group">
+        <button id="touch-j" class="touch-btn touch-atk">공격(J)</button>
+        <button id="touch-k" class="touch-btn touch-ult">궁극기(K)</button>
+        <button id="touch-h" class="touch-btn touch-super">전체(H)</button>
+        <button id="touch-jump" class="touch-btn touch-jump">점프</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="multiplayer.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "cat-go-home-multiplayer",
+  "version": "1.0.0",
+  "description": "비 오는 날 고양이 집 가기 - 멀티플레이어",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
