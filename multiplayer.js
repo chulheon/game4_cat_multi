@@ -656,10 +656,10 @@ window.MP = (function () {
           ctx.fillRect(bx, by, barW * Math.min(1, rev.progress), barH);
           ctx.font = 'bold 11px sans-serif';
           ctx.fillStyle = '#86efac';
-          ctx.fillText(`💚 ${(rev.progress * 5).toFixed(1)}s / 5.0s`, wx + 20, by - 4);
+          ctx.fillText(`💚 ${(rev.progress * 3).toFixed(1)}s / 3.0s`, wx + 20, by - 4);
         } else {
           ctx.font = 'bold 11px sans-serif';
-          const label = '💀 쓰러짐 (E키 5초)';
+          const label = '💀 쓰러짐 (E키 3초)';
           const lw = ctx.measureText(label).width + 10;
           ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
           ctx.fillRect(wx + 20 - lw / 2, wy - 44, lw, 16);

@@ -238,7 +238,7 @@ let stageLives = 10;
 let hitCooldown = 0; // 이지 모드 피격 후 잠깐 무적 (아이템 효과 없음)
 let isDowned = false; // 멀티플레이 보스전에서 쓰러진(부활 대기) 상태
 let reviveTargetId = null; // 현재 내가 E키로 부활시키고 있는 대상 ID
-let reviveStartMs = 0; // E키 부활 시작 시각 (5000ms 유지 시 부활)
+let reviveStartMs = 0; // E키 부활 시작 시각 (3000ms 유지 시 부활)
 let lastReviveSentAt = 0;
 
 // 키보드 입력 상태
@@ -1531,7 +1531,7 @@ function triggerRestart(reason) {
     playerHp = 0;
     cat.vx = 0;
     cancelMyReviveHold();
-    alertMessage = '💀 쓰러졌어요! 팀원이 내 위치에서 E키를 5초 누르면 부활합니다!';
+    alertMessage = '💀 쓰러졌어요! 팀원이 내 위치에서 E키를 3초 누르면 부활합니다!';
     alertTimer = 180;
     MP.sendBossDowned(true, true, cat.x, cat.y);
     return;
@@ -2849,7 +2849,7 @@ function _updateInternal() {
       }
     }
   }
-  // 멀티플레이 보스전 E키 5초 팀원 부활 처리
+  // 멀티플레이 보스전 E키 3초 팀원 부활 처리
   if (window.MP && MP.isActive()) {
     if (isInAnyBossRoom() && !isDowned && keys.revive) {
       const target = MP.findNearestDownedPlayer(cat.x, cat.y, 80);
@@ -2860,7 +2860,7 @@ function _updateInternal() {
           lastReviveSentAt = 0;
         }
         const now = Date.now();
-        const progress = Math.min(1, (now - reviveStartMs) / 5000);
+        const progress = Math.min(1, (now - reviveStartMs) / 3000);
         if (now - lastReviveSentAt >= 75 || progress >= 1) {
           lastReviveSentAt = now;
           MP.sendReviveProgress(target.id, progress);
@@ -3869,10 +3869,10 @@ function draw() {
         ctx.fillRect(bx, by, barW * Math.min(1, myRev.progress), barH);
         ctx.font = 'bold 11px sans-serif';
         ctx.fillStyle = '#86efac';
-        ctx.fillText(`💚 ${(myRev.progress * 5).toFixed(1)}s / 5.0s`, cx, by - 4);
+        ctx.fillText(`💚 ${(myRev.progress * 3).toFixed(1)}s / 3.0s`, cx, by - 4);
       } else {
         ctx.font = 'bold 11px sans-serif';
-        const label = '💀 쓰러짐 (E키 5초)';
+        const label = '💀 쓰러짐 (E키 3초)';
         const lw = ctx.measureText(label).width + 10;
         ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
         ctx.fillRect(cx - lw / 2, cat.y - 44, lw, 16);
@@ -3886,7 +3886,7 @@ function draw() {
         ctx.save();
         ctx.font = 'bold 12px sans-serif';
         ctx.textAlign = 'center';
-        const hint = `💚 [E] 5초 유지: ${near.name} 부활`;
+        const hint = `💚 [E] 3초 유지: ${near.name} 부활`;
         const hw = ctx.measureText(hint).width + 14;
         ctx.fillStyle = 'rgba(6, 78, 59, 0.92)';
         ctx.fillRect(cat.x + cat.width / 2 - hw / 2, cat.y - 44, hw, 18);
