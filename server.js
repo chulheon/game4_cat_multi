@@ -16,9 +16,35 @@ const mime = {
 };
 
 const server = http.createServer((req, res) => {
-  let p = req.url.split('?')[0];
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    });
+    res.end();
+    return;
+  }
+
+  let p = (req.url || '/').split('?')[0];
+  if (p === '/health') {
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify({ status: 'ok', rooms: rooms.size }));
+    return;
+  }
+
   if (p === '/') p = '/index.html';
-  const filePath = path.join(__dirname, p);
+  const safeRel = path.normalize(p).replace(/^(\.\.[\/\\])+/, '').replace(/^[\/\\]+/, '');
+  const filePath = path.join(__dirname, safeRel);
+  if (!filePath.startsWith(__dirname)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
   fs.readFile(filePath, (err, data) => {
     if (err) {
       res.writeHead(404);
@@ -27,6 +53,7 @@ const server = http.createServer((req, res) => {
     }
     res.writeHead(200, {
       'Content-Type': mime[path.extname(filePath)] || 'application/octet-stream',
+      'Access-Control-Allow-Origin': '*',
     });
     res.end(data);
   });
@@ -147,6 +174,11 @@ wss.on('connection', (ws) => {
     }
 
     const { type } = msg;
+
+    if (type === 'ping') {
+      send(ws, 'pong');
+      return;
+    }
 
     if (type === 'list_rooms') {
       const list = [];
@@ -366,6 +398,17 @@ wss.on('connection', (ws) => {
     leaveCurrentRoom(client);
   });
 });
+
+// Render 등 클라우드 프록시의 유휴 WebSocket 연결 종료 방지 (25초마다 ping)
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.readyState === 1) {
+      try {
+        ws.ping();
+      } catch {}
+    }
+  }
+}, 25000);
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`PC: http://localhost:${PORT}`);

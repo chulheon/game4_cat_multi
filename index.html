@@ -68,6 +68,7 @@
               <input id="mp-room-code" type="text" maxlength="4" placeholder="방 코드 4자리" style="text-transform: uppercase;" />
               <button id="btn-join-room" class="btn-primary mp-btn" style="background: linear-gradient(135deg, #10b981, #059669);">방 참가</button>
               <button id="btn-refresh-rooms" class="btn-small" title="방 목록 새로고침">🔄</button>
+              <button id="btn-server-config" class="btn-small" title="멀티 서버 주소 확인/변경">⚙️</button>
             </div>
             <div id="mp-room-list" class="mp-room-list hidden"></div>
             <p id="mp-status-msg" class="mp-status-msg"></p>
@@ -211,6 +212,7 @@
     </div>
   </div>
 
+  <script src="config.js"></script>
   <script src="multiplayer.js"></script>
   <script src="game.js"></script>
 </body>

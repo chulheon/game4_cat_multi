@@ -20,6 +20,7 @@ window.MP = (function () {
   const btnCreateRoom = document.getElementById('btn-create-room');
   const btnJoinRoom = document.getElementById('btn-join-room');
   const btnRefreshRooms = document.getElementById('btn-refresh-rooms');
+  const btnServerConfig = document.getElementById('btn-server-config');
   const elRoomList = document.getElementById('mp-room-list');
   const elStatusMsg = document.getElementById('mp-status-msg');
 
@@ -48,31 +49,140 @@ window.MP = (function () {
     getEasyMode: () => false,
   };
 
+  let reconnectTimer = null;
+  let pingInterval = null;
+  let connectAttempts = 0;
+
+  function isLocalOrDirectBackendHost(hostname) {
+    if (!hostname) return true;
+    if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
+    if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(hostname)) return true;
+    if (hostname.endsWith('.onrender.com')) return true;
+    return false;
+  }
+
+  function resolveServerEndpoints() {
+    const params = new URLSearchParams(location.search);
+    const queryServer = params.get('server');
+    if (queryServer) {
+      try {
+        localStorage.setItem('mp_server_url', queryServer.trim());
+      } catch {}
+    }
+
+    let savedServer = '';
+    try {
+      savedServer = (localStorage.getItem('mp_server_url') || '').trim();
+    } catch {}
+
+    let raw = savedServer;
+    if (!raw && !isLocalOrDirectBackendHost(location.hostname)) {
+      raw = (window.GAME_SERVER_URL || '').trim();
+    }
+
+    if (!raw) {
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return {
+        wsUrl: `${wsProto}//${location.host}`,
+        httpUrl: `${location.protocol}//${location.host}`,
+        isExternal: false,
+      };
+    }
+
+    raw = raw.replace(/\/+$/, '');
+    let wsUrl = raw;
+    let httpUrl = raw;
+    if (raw.startsWith('https://')) {
+      wsUrl = 'wss://' + raw.slice('https://'.length);
+    } else if (raw.startsWith('http://')) {
+      wsUrl = 'ws://' + raw.slice('http://'.length);
+    } else if (raw.startsWith('wss://')) {
+      httpUrl = 'https://' + raw.slice('wss://'.length);
+    } else if (raw.startsWith('ws://')) {
+      httpUrl = 'http://' + raw.slice('ws://'.length);
+    } else {
+      wsUrl = `wss://${raw}`;
+      httpUrl = `https://${raw}`;
+    }
+
+    return { wsUrl, httpUrl, isExternal: true };
+  }
+
   function setStatus(msg, isError = true) {
     if (!elStatusMsg) return;
     elStatusMsg.textContent = msg || '';
     elStatusMsg.style.color = isError ? '#fca5a5' : '#86efac';
   }
 
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, 3500);
+  }
+
   function connect() {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}`);
+
+    const { wsUrl, httpUrl, isExternal } = resolveServerEndpoints();
+    connectAttempts += 1;
+
+    if (connectAttempts === 1) {
+      setStatus(
+        isExternal
+          ? '멀티 서버에 연결 중... (무료 서버 절전 해제 시 약 30초 소요)'
+          : '서버에 연결 중...',
+        false
+      );
+    }
+
+    // Render 등 무료 서버 콜드 스타트(절전 모드) 즉시 깨우기
+    if (isExternal) {
+      fetch(`${httpUrl}/health`, { mode: 'cors', cache: 'no-store' }).catch(() => {});
+    }
+
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (err) {
+      setStatus(`서버 주소 오류: ${wsUrl}`, true);
+      return;
+    }
 
     ws.onopen = () => {
+      connectAttempts = 0;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (pingInterval) clearInterval(pingInterval);
+      pingInterval = setInterval(() => send('ping'), 25000);
+
       setStatus('서버에 연결되었습니다.', false);
       send('list_rooms');
     };
 
     ws.onclose = () => {
-      setStatus('서버 연결이 끊어졌습니다.', true);
+      if (pingInterval) {
+        clearInterval(pingInterval);
+        pingInterval = null;
+      }
       if (isMultiplayer) {
         isMultiplayer = false;
         currentRoom = null;
         remotePlayers.clear();
+        setStatus('서버 연결이 끊어졌습니다. 재연결 시도 중...', true);
+      } else {
+        setStatus(
+          isExternal
+            ? '서버 깨어나는 중... 자동 재연결 중입니다 (약 30~50초 소요, ⚙️에서 서버 주소 확인 가능)'
+            : '서버 연결 대기 중... 재연결 시도 중',
+          true
+        );
       }
+      scheduleReconnect();
     };
 
     ws.onmessage = (event) => {
@@ -309,6 +419,29 @@ window.MP = (function () {
   if (btnCreateRoom) btnCreateRoom.addEventListener('click', createRoom);
   if (btnJoinRoom) btnJoinRoom.addEventListener('click', joinRoom);
   if (btnRefreshRooms) btnRefreshRooms.addEventListener('click', refreshRooms);
+  if (btnServerConfig) {
+    btnServerConfig.addEventListener('click', () => {
+      const current = resolveServerEndpoints().httpUrl;
+      const input = prompt(
+        '연결할 멀티플레이 서버(Render) 주소를 입력하세요.\n(비워두면 config.js 기본값을 사용합니다)',
+        current
+      );
+      if (input === null) return;
+      const trimmed = input.trim();
+      try {
+        if (trimmed) localStorage.setItem('mp_server_url', trimmed);
+        else localStorage.removeItem('mp_server_url');
+      } catch {}
+      if (ws) {
+        try {
+          ws.close();
+        } catch {}
+        ws = null;
+      }
+      connectAttempts = 0;
+      connect();
+    });
+  }
 
   if (btnLobbyStart) {
     btnLobbyStart.addEventListener('click', () => {
