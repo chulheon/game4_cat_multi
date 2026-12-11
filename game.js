@@ -331,7 +331,9 @@ let dragon = {
   ultState: 'none',
   ultTimer: 0,
   ultFlashTimer: 0,
-  eventTimer: 360,
+  eventTimer: 900,
+  meleeAnim: 0,
+  faceDir: 1,
   demonsSummoned: false,
   demonHealDelay: 600,
 };
@@ -1458,7 +1460,9 @@ function resetCatAndHazards(isDeathReset = false) {
     ultState: 'none',
     ultTimer: 0,
     ultFlashTimer: 0,
-    eventTimer: 360,
+    eventTimer: 900,
+    meleeAnim: 0,
+    faceDir: 1,
     demonsSummoned: false,
     demonHealDelay: 600,
   };
@@ -2009,7 +2013,9 @@ function _updateInternal() {
     ultState: 'none',
     ultTimer: 0,
     ultFlashTimer: 0,
-    eventTimer: 360,
+    eventTimer: 900,
+    meleeAnim: 0,
+    faceDir: 1,
     demonsSummoned: false,
     demonHealDelay: 600,
   };
@@ -2702,60 +2708,127 @@ function _updateInternal() {
       }
     }
 
-    // 궁극기 (올라가서 3초 후 전체공격 10000, 3초 전 방어막 생성)
+    // 궁극기: 세인트 드래곤 모드 '이니보러스(Ignivorus)' H기술 (Supernova 초신성 응축 -> 대폭발 10000!)
     if (dragon.ultState === 'rising') {
-      dragon.y = Math.max(60, dragon.y - 4);
+      const hoverY = GROUND_Y - dragon.height - 26;
+      dragon.y += (hoverY - dragon.y) * 0.14;
+      dragon.meleeAnim = 0;
       dragon.ultTimer--;
       if (dragon.ultTimer <= 0) {
         dragon.ultState = 'none';
         dragon.y = GROUND_Y - dragon.height;
-        dragon.ultFlashTimer = 25;
+        dragon.ultFlashTimer = 55;
+        dragon.supernovaX = dragon.x + dragon.width / 2;
+        dragon.supernovaY = GROUND_Y - 135;
         playLightningSound();
-        if (!godMode && cat.x + cat.width > dragonShield.x + dragonShield.width) {
+        if (!isDowned && !godMode && cat.x + cat.width > dragonShield.x + dragonShield.width) {
           playerHp -= 10000;
           if (playerHp <= 0) {
-            triggerRestart('🐉 드래곤의 전체공격(10000)에 쓰러졌어요! 방어막 뒤에 숨으세요!');
+            triggerRestart('🔥 드래곤의 초신성(Supernova) 폭발(10000)에 쓰러졌어요! 방어막 뒤로 숨으세요!');
             return;
           }
         }
       }
     } else {
-      dragon.x += dragon.vx;
-      if (dragon.x < 620 || dragon.x > 1200) dragon.vx *= -1;
+      dragon.y += (GROUND_Y - dragon.height - dragon.y) * 0.25;
+
+      // 가장 가까운 살아있는 플레이어를 추적해 다가와서 근접 공격!
+      const dragonCx = dragon.x + dragon.width / 2;
+      const livingTargets = [];
+      if (!isDowned) {
+        livingTargets.push({ x: cat.x + cat.width / 2, y: cat.y + cat.height / 2 });
+      }
+      if (window.MP && MP.isActive() && typeof MP.getLivingRemotePlayers === 'function') {
+        for (const rp of MP.getLivingRemotePlayers()) {
+          livingTargets.push({ x: rp.x + cat.width / 2, y: rp.y + cat.height / 2 });
+        }
+      }
+      let targetPos = livingTargets[0] || { x: cat.x + cat.width / 2, y: cat.y + cat.height / 2 };
+      let bestDist = Math.abs(targetPos.x - dragonCx);
+      for (let tIdx = 1; tIdx < livingTargets.length; tIdx++) {
+        const d = Math.abs(livingTargets[tIdx].x - dragonCx);
+        if (d < bestDist) {
+          bestDist = d;
+          targetPos = livingTargets[tIdx];
+        }
+      }
+
+      const dxToTarget = targetPos.x - dragonCx;
+      if (!dragon.meleeAnim || dragon.meleeAnim <= 0) {
+        if (Math.abs(dxToTarget) > 12) {
+          dragon.faceDir = dxToTarget > 0 ? -1 : 1; // 1: 왼쪽 바라봄(기본), -1: 오른쪽 바라봄
+        }
+        // 플레이어에게 직접 걸어와요!
+        if (Math.abs(dxToTarget) > 155) {
+          const chaseSpeed = 3.1;
+          dragon.x += Math.sign(dxToTarget) * chaseSpeed;
+          dragon.x = Math.max(110, Math.min(1240, dragon.x));
+        }
+      }
+
+      // 근접 공격 모션 진행 & 타격 판정
+      if (dragon.meleeAnim > 0) {
+        dragon.meleeAnim--;
+        if (dragon.meleeAnim === 16) {
+          playJumpSound();
+          const frontSign = dragon.faceDir === -1 ? 1 : -1; // 공격 방향 (-1: 왼쪽, +1: 오른쪽)
+          const strikeBox = {
+            x: frontSign < 0 ? dragonCx - 235 : dragonCx - 20,
+            y: GROUND_Y - 210,
+            width: 255,
+            height: 210,
+          };
+          if (
+            !isDowned &&
+            !godMode &&
+            invincibleTimer === 0 &&
+            respawnInvincibleTimer === 0 &&
+            isColliding(cat, strikeBox, 0)
+          ) {
+            playerHp -= 3000;
+            playSplashSound();
+            if (playerHp <= 0) {
+              triggerRestart('🐉 드래곤의 근접 발톱·물기 강타(3000)에 쓰러졌어요!');
+              return;
+            }
+          }
+        }
+      } else {
+        if (dragon.meleeCooldown > 0) dragon.meleeCooldown--;
+        if (Math.abs(dxToTarget) <= 205 && dragon.meleeCooldown <= 0) {
+          dragon.meleeAnim = 28; // 근접 물기 + 발톱 내려치기 모션 시작!
+          dragon.meleeCooldown = 85;
+        }
+      }
+
+      // 원거리 화염 브레스 탄 (근접 모션 중이 아닐 때)
       dragon.breathTimer--;
-      if (dragon.breathTimer <= 0) {
-        dragon.breathTimer = 75;
-        const dx = cat.x - dragon.x;
-        const dy = cat.y - (dragon.y + 40);
+      if (dragon.breathTimer <= 0 && (!dragon.meleeAnim || dragon.meleeAnim <= 0)) {
+        dragon.breathTimer = 85;
+        const headOffsetX = (dragon.faceDir === -1 ? 1 : -1) * 90;
+        const shootOriginX = dragonCx + headOffsetX;
+        const shootOriginY = dragon.y + 45;
+        const dx = targetPos.x - shootOriginX;
+        const dy = targetPos.y - shootOriginY;
         const dist = Math.hypot(dx, dy) || 1;
         bossProjectiles.push({
-          x: dragon.x,
-          y: dragon.y + 40,
+          x: shootOriginX,
+          y: shootOriginY,
           vx: (dx / dist) * 6.5,
           vy: (dy / dist) * 6.5,
           width: 24,
           height: 24,
         });
       }
-      dragon.meleeCooldown--;
-      if (dragon.meleeCooldown <= 0 && isColliding(cat, dragon, -10)) {
-        dragon.meleeCooldown = 50;
-        if (!godMode) {
-          playerHp -= 3000;
-          playSplashSound();
-          if (playerHp <= 0) {
-            triggerRestart('🐉 드래곤의 근접 공격(3000)에 쓰러졌어요!');
-            return;
-          }
-        }
-      }
+
+      // 궁극기는 더 가끔씩 사용! (약 19초 = 1140프레임 간격)
       dragon.eventTimer--;
-      if (dragon.eventTimer <= 0) {
-        dragon.eventTimer = 420;
+      if (dragon.eventTimer <= 0 && (!dragon.meleeAnim || dragon.meleeAnim <= 0)) {
+        dragon.eventTimer = 1140;
         dragon.ultState = 'rising';
-        dragon.ultTimer = 180; // 3초(180프레임) 전 방어막 생성!
-        alertMessage = '🛡️ 드래곤이 올라가요! 3초 뒤 전체공격(10000)! 방어막 뒤로!';
-        alertTimer = 110;
+        dragon.ultTimer = 180; // 3초(180프레임) 초신성 에너지 응축 + 방어막 생성!
+        alertMessage = '🔥 이니보러스 초신성(Supernova) 응축! 3초 뒤 대폭발! 방어막 뒤로!';
+        alertTimer = 130;
       }
     }
     if (dragon.ultFlashTimer > 0) dragon.ultFlashTimer--;
@@ -3404,18 +3477,69 @@ function draw() {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, GROUND_Y + 16, 1400, VIEW_HEIGHT - GROUND_Y);
 
-    if (dragon.ultState === 'rising') {
-      // 3초 전 방어막!
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.7)';
+    const ultChargeT = dragon.ultState === 'rising' ? Math.max(0, Math.min(1, (180 - dragon.ultTimer) / 180)) : 0;
+    const supernovaFade = dragon.ultFlashTimer > 0 ? dragon.ultFlashTimer / 55 : 0;
+
+    ctx.save();
+    if (supernovaFade > 0) {
+      const shakeAmp = 14 * supernovaFade;
+      ctx.translate(
+        Math.sin(frameCount * 2.7) * shakeAmp,
+        Math.cos(frameCount * 3.1) * shakeAmp * 0.7
+      );
+    }
+
+    // 초신성 응축 중 배경 붉은 열기 암전 + 마그마 균열
+    if (ultChargeT > 0) {
+      ctx.fillStyle = `rgba(69, 10, 10, ${0.38 * ultChargeT})`;
+      ctx.fillRect(0, 0, 1400, GROUND_Y);
+
+      const coreX = dragon.x + dragon.width / 2;
+      const coreY = dragon.y + dragon.height / 2 - 45;
+
+      // 바닥 마그마 균열 열기
+      const floorGlow = ctx.createRadialGradient(coreX, GROUND_Y, 10, coreX, GROUND_Y, 260 * ultChargeT + 40);
+      floorGlow.addColorStop(0, `rgba(251, 191, 36, ${0.85 * ultChargeT})`);
+      floorGlow.addColorStop(0.5, `rgba(239, 68, 68, ${0.5 * ultChargeT})`);
+      floorGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = floorGlow;
+      ctx.fillRect(coreX - 320, GROUND_Y - 18, 640, 34);
+
+      // 사방에서 코어로 빨려 들어가는 초신성 화염 입자 & 수축 링!
+      for (let r = 0; r < 3; r++) {
+        const ringPhase = ((frameCount * 0.045 + r / 3) % 1);
+        const ringRadius = (1 - ringPhase) * (260 - ultChargeT * 40) + 18;
+        ctx.strokeStyle = r % 2 === 0 ? `rgba(253, 224, 71, ${ringPhase * 0.85})` : `rgba(249, 115, 22, ${ringPhase * 0.85})`;
+        ctx.lineWidth = 3 + ultChargeT * 3;
+        ctx.beginPath();
+        ctx.arc(coreX, coreY, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (let k = 0; k < 16; k++) {
+        const ang = (Math.PI * 2 * k) / 16 + frameCount * 0.06;
+        const pPhase = ((frameCount * 0.07 + k * 0.19) % 1);
+        const distOut = (1 - pPhase) * 240 + 24;
+        const distIn = Math.max(8, distOut - 38);
+        ctx.strokeStyle = k % 2 === 0 ? '#fde047' : '#fb923c';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(coreX + Math.cos(ang) * distOut, coreY + Math.sin(ang) * distOut);
+        ctx.lineTo(coreX + Math.cos(ang) * distIn, coreY + Math.sin(ang) * distIn);
+        ctx.stroke();
+      }
+
+      // 3초 전 왼쪽 안전 방어막!
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
       ctx.fillRect(dragonShield.x, dragonShield.y, dragonShield.width, dragonShield.height);
       ctx.strokeStyle = '#fde047';
       ctx.lineWidth = 3;
       ctx.strokeRect(dragonShield.x, dragonShield.y, dragonShield.width, dragonShield.height);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🛡️ 방어막 안으로!', dragonShield.x + dragonShield.width / 2, dragonShield.y - 10);
     }
-    if (dragon.ultFlashTimer > 0) {
-      ctx.fillStyle = `rgba(56, 189, 248, ${dragon.ultFlashTimer / 30})`;
-      ctx.fillRect(dragonShield.x + dragonShield.width, 0, 1400, GROUND_Y);
-    }
+
     if (dragon.alive) {
       dragon.deathAnim = 0;
       drawDragon(dragon);
@@ -3423,6 +3547,93 @@ function draw() {
       dragon.deathAnim = (dragon.deathAnim || 0) + 1;
       drawDragon(dragon);
     }
+
+    // 초신성 응축 코어 구체 (드래곤 가슴 위에서 점점 커지는 미니 태양!)
+    if (ultChargeT > 0) {
+      const coreX = dragon.x + dragon.width / 2;
+      const coreY = dragon.y + dragon.height / 2 - 45;
+      const pulse = Math.sin(frameCount * 0.7) * 5;
+      const coreR = 16 + ultChargeT * 56 + pulse;
+      const coreGrad = ctx.createRadialGradient(coreX, coreY, 4, coreX, coreY, Math.max(10, coreR));
+      coreGrad.addColorStop(0, '#ffffff');
+      coreGrad.addColorStop(0.35, '#fef08a');
+      coreGrad.addColorStop(0.7, '#f97316');
+      coreGrad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(coreX, coreY, Math.max(10, coreR), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 이니보러스 H기술: Supernova (초신성 대폭발!) 연출
+    if (dragon.ultFlashTimer > 0) {
+      const boomT = (55 - dragon.ultFlashTimer) / 55;
+      const shieldEdgeX = dragonShield.x + dragonShield.width;
+      const sx = dragon.supernovaX || dragon.x + dragon.width / 2;
+      const sy = dragon.supernovaY || GROUND_Y - 135;
+
+      // 방어막 유지 표시
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.88)';
+      ctx.fillRect(dragonShield.x, dragonShield.y, dragonShield.width, dragonShield.height);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(dragonShield.x, dragonShield.y, dragonShield.width, dragonShield.height);
+
+      // 방어막 오른쪽 영역 전체를 덮는 초신성 태양 구체 + 충격파 + 마그마 기둥!
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(shieldEdgeX, 0, 1400 - shieldEdgeX, GROUND_Y);
+      ctx.clip();
+
+      const maxR = 90 + boomT * 1350;
+      const novaGrad = ctx.createRadialGradient(sx, sy, 10, sx, sy, maxR);
+      novaGrad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(1, supernovaFade * 1.4)})`);
+      novaGrad.addColorStop(0.25, `rgba(254, 240, 138, ${Math.min(1, supernovaFade * 1.25)})`);
+      novaGrad.addColorStop(0.55, `rgba(249, 115, 22, ${supernovaFade * 0.95})`);
+      novaGrad.addColorStop(0.82, `rgba(220, 38, 38, ${supernovaFade * 0.8})`);
+      novaGrad.addColorStop(1, 'rgba(127, 29, 29, 0)');
+      ctx.fillStyle = novaGrad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, maxR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 이중 초신성 충격파 고리
+      for (const mult of [1.0, 0.68]) {
+        ctx.strokeStyle = mult === 1.0 ? `rgba(254, 240, 138, ${supernovaFade})` : `rgba(255, 255, 255, ${supernovaFade})`;
+        ctx.lineWidth = mult === 1.0 ? 10 * supernovaFade + 2 : 6 * supernovaFade + 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, maxR * mult, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 방사형 태양 플레어 광선 12줄기
+      for (let ray = 0; ray < 12; ray++) {
+        const ang = (Math.PI * 2 * ray) / 12 + boomT * 0.35;
+        ctx.strokeStyle = `rgba(254, 249, 195, ${supernovaFade * 0.85})`;
+        ctx.lineWidth = 8 * supernovaFade;
+        ctx.beginPath();
+        ctx.moveTo(sx + Math.cos(ang) * 30, sy + Math.sin(ang) * 30);
+        ctx.lineTo(sx + Math.cos(ang) * (maxR * 1.05), sy + Math.sin(ang) * (maxR * 1.05));
+        ctx.stroke();
+      }
+
+      // 지면에서 솟구치는 마그마 화염 기둥들!
+      for (let px = shieldEdgeX + 70; px < 1360; px += 145) {
+        const pillarH = Math.sin(Math.min(Math.PI, boomT * Math.PI * 1.35)) * 280;
+        if (pillarH > 10) {
+          const pGrad = ctx.createLinearGradient(px, GROUND_Y - pillarH, px, GROUND_Y);
+          pGrad.addColorStop(0, `rgba(254, 240, 138, ${supernovaFade})`);
+          pGrad.addColorStop(0.5, `rgba(249, 115, 22, ${supernovaFade * 0.9})`);
+          pGrad.addColorStop(1, `rgba(185, 28, 28, ${supernovaFade * 0.95})`);
+          ctx.fillStyle = pGrad;
+          ctx.beginPath();
+          ctx.roundRect(px - 24, GROUND_Y - pillarH, 48, pillarH, 16);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+    ctx.restore();
     for (const d of dragonDemons) {
       if (d.alive) drawDemonKing(d);
     }
@@ -3991,16 +4202,50 @@ function draw() {
     ctx.restore();
   }
 
+  // 드래곤 방: 화면 왼쪽 위에 드래곤 체력바 표시!
+  if (inDragonRoom && dragon.alive) {
+    const dBarW = 244;
+    const dBarH = 10;
+    const shieldOn = dragonDemons.some((d) => d.alive);
+    const ratio = Math.max(0, Math.min(1, dragon.hp / (dragon.maxHp || 1)));
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.strokeStyle = shieldOn ? '#a855f7' : '#facc15';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(14, 10, dBarW + 16, 38, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(22, 33, dBarW, dBarH);
+    ctx.fillStyle = shieldOn ? '#a855f7' : '#facc15';
+    ctx.fillRect(22, 33, dBarW * ratio, dBarH);
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'left';
+    const shieldTag = shieldOn ? ' [보호막]' : '';
+    ctx.fillText(
+      `🐉 드래곤 HP: ${Math.max(0, Math.round(dragon.hp)).toLocaleString()} / ${(dragon.maxHp || 0).toLocaleString()}${shieldTag}`,
+      22,
+      27
+    );
+    ctx.restore();
+  }
+
   // F2 무적 모드 표시
   if (godMode) {
+    const gx = inDragonRoom && dragon.alive ? 282 : 14;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
     ctx.beginPath();
-    ctx.roundRect(14, 14, 150, 32, 8);
+    ctx.roundRect(gx, 14, 150, 32, 8);
     ctx.fill();
     ctx.fillStyle = '#4ade80';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('🛡️ 무적 모드 (F2)', 24, 35);
+    ctx.fillText('🛡️ 무적 모드 (F2)', gx + 10, 35);
   }
 
   // 마왕성 / 프리즘 성 안으로 들어갈 때 화면이 검은색으로 바뀌는 효과
@@ -4052,12 +4297,12 @@ function draw() {
   if (inBossRoom || inHiddenBossRoom || inWitchRoom || inDragonRoom) {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
     ctx.beginPath();
-    ctx.roundRect(14, 52, 180, 32, 8);
+    ctx.roundRect(14, 52, 190, 32, 8);
     ctx.fill();
     ctx.fillStyle = '#f87171';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'left';
-    const maxHp = inDragonRoom ? 5000 : inWitchRoom ? 1000 : inHiddenBossRoom ? 100 : DIFFICULTY_SETTINGS[selectedDifficulty].playerMaxHp;
+    const maxHp = inDragonRoom ? DIFFICULTY_SETTINGS[selectedDifficulty].dragonMaxHp : inWitchRoom ? 1000 : inHiddenBossRoom ? 100 : DIFFICULTY_SETTINGS[selectedDifficulty].playerMaxHp;
     ctx.fillText(`❤️ 고양이 HP: ${playerHp} / ${maxHp}`, 24, 73);
   }
 
@@ -4582,6 +4827,40 @@ function drawUmbrella(x, y, scale = 1, angle = 0) {
 function drawDragon(b) {
   const cx = b.x + b.width / 2;
   const cy = b.y + b.height / 2;
+  const faceScale = b.faceDir === -1 ? -1 : 1;
+  const isChargingUlt = b.ultState === 'rising';
+  const chargeT = isChargingUlt ? Math.max(0, Math.min(1, (180 - (b.ultTimer || 0)) / 180)) : 0;
+  const isUltRoaring = (b.ultFlashTimer || 0) > 20;
+
+  // 근접 공격 모션 파라미터 (28~18: 뒤로 젖히며 준비, 17~1: 앞으로 돌진하며 발톱+물기 강타!)
+  const ma = b.meleeAnim || 0;
+  let lungeX = 0;
+  let bodyTilt = 0;
+  let clawRaiseY = 0;
+  let clawReachX = 0;
+  let jawOpen = 0;
+  let slashAlpha = 0;
+  if (ma > 17) {
+    const windT = (28 - ma) / 11; // 0 -> 1
+    lungeX = 12 * windT;
+    bodyTilt = 0.16 * windT;
+    clawRaiseY = -24 * windT;
+    clawReachX = -10 * windT;
+    jawOpen = 14 * windT;
+  } else if (ma > 0) {
+    const strikeT = ma / 17; // 1 -> 0
+    lungeX = -26 * strikeT;
+    bodyTilt = -0.15 * strikeT;
+    clawRaiseY = 8 * strikeT;
+    clawReachX = -28 * strikeT;
+    jawOpen = ma > 12 ? 16 : 3 * strikeT;
+    slashAlpha = strikeT;
+  }
+
+  // 초신성 응축 중 몸 떨림
+  const trembleX = isChargingUlt ? Math.sin(frameCount * 1.7) * (6 * chargeT) : 0;
+  const trembleY = isChargingUlt ? Math.cos(frameCount * 2.1) * (5 * chargeT) : 0;
+
   ctx.save();
   if (!b.alive) {
     const t = Math.min(1, (b.deathAnim || 0) / 90);
@@ -4590,13 +4869,31 @@ function drawDragon(b) {
     ctx.rotate(t * 0.65);
     ctx.globalAlpha = Math.max(0, 1 - t);
   } else {
-    ctx.translate(cx, cy - 110);
+    ctx.translate(cx + trembleX, cy - 110 + trembleY);
   }
-  ctx.scale(2.5, 2.5); // 적당히 거대한 2.5배 크기!
-  const walkStep = Math.sin(frameCount * 0.1) * 8;
+  ctx.scale(faceScale * 2.5, 2.5); // 거대한 2.5배 크기 + 플레이어 방향 전환!
+  ctx.translate(lungeX, 0);
+  ctx.rotate(bodyTilt);
 
-  const flap = Math.sin(frameCount * 0.14) * 0.28; // 날개짓 애니메이션
-  const neckBob = Math.sin(frameCount * 0.08) * 6; // 목 움직임 애니메이션
+  const walkStep = ma > 0 || isChargingUlt ? 0 : Math.sin(frameCount * 0.13) * 9;
+
+  // 이니보러스 초신성 응축 시 날개를 몸 안쪽으로 감싸 모으고, 폭발 시 활짝 펼침!
+  const flap = isChargingUlt
+    ? 0.72 * chargeT + Math.sin(frameCount * 0.9) * 0.06
+    : isUltRoaring
+      ? -0.68
+      : ma > 17
+        ? -0.45
+        : ma > 0
+          ? 0.35
+          : Math.sin(frameCount * 0.14) * 0.28;
+  const neckBob = isChargingUlt
+    ? 14 * chargeT
+    : isUltRoaring
+      ? -14
+      : ma > 0
+        ? lungeX * 0.4
+        : Math.sin(frameCount * 0.08) * 6;
 
   // 1. 근원의 모션 드래곤: 빛나는 주황·황금 에너지 블레이드 날개!
   const wingMembraneGrad = ctx.createLinearGradient(0, -90, 0, 40);
@@ -4701,18 +4998,24 @@ function drawDragon(b) {
   ctx.arc(-18, 26, 8, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4. 사족보행 네 다리 (앞다리 2개 + 뒷다리 2개 걷는 모션!)
+  // 4. 사족보행 네 다리 (근접 공격 시 앞발을 크게 들어 할퀴며 내려찍는 모션!)
   ctx.fillStyle = '#991b1b';
-  ctx.fillRect(-36 + walkStep, 42, 13, 36);
-  ctx.fillRect(-16 - walkStep, 44, 13, 34);
+  ctx.fillRect(-36 + walkStep + clawReachX, 42 + clawRaiseY, 13, 36);
+  ctx.fillRect(-16 - walkStep + clawReachX * 0.5, 44 + clawRaiseY * 0.5, 13, 34);
   ctx.fillRect(16 - walkStep, 42, 13, 36);
   ctx.fillRect(34 + walkStep, 44, 13, 34);
   ctx.fillStyle = '#fde047';
-  for (const fx of [-38 + walkStep, -18 - walkStep, 14 - walkStep, 32 + walkStep]) {
+  const clawPositions = [
+    { x: -38 + walkStep + clawReachX, y: 78 + clawRaiseY },
+    { x: -18 - walkStep + clawReachX * 0.5, y: 78 + clawRaiseY * 0.5 },
+    { x: 14 - walkStep, y: 78 },
+    { x: 32 + walkStep, y: 78 },
+  ];
+  for (const fp of clawPositions) {
     ctx.beginPath();
-    ctx.moveTo(fx, 78);
-    ctx.lineTo(fx + 5, 85);
-    ctx.lineTo(fx + 10, 78);
+    ctx.moveTo(fp.x, fp.y);
+    ctx.lineTo(fp.x + 5, fp.y + 7);
+    ctx.lineTo(fp.x + 10, fp.y);
     ctx.fill();
   }
 
@@ -4790,12 +5093,55 @@ function drawDragon(b) {
   ctx.closePath();
   ctx.fill();
 
+  // 근접 공격 시 아래턱 벌림 & 화염 송곳니 물기 연출
+  if (jawOpen > 0.5) {
+    ctx.fillStyle = '#991b1b';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(6, -62);
+    ctx.lineTo(-36, -56 + jawOpen);
+    ctx.lineTo(-30, -48 + jawOpen);
+    ctx.lineTo(8, -54);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 송곳니
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(-32, -62);
+    ctx.lineTo(-30, -54);
+    ctx.lineTo(-27, -61);
+    ctx.moveTo(-30, -54 + jawOpen);
+    ctx.lineTo(-28, -61 + jawOpen);
+    ctx.lineTo(-25, -53 + jawOpen);
+    ctx.fill();
+  }
+
   // 빛나는 황금빛 눈
   ctx.fillStyle = '#fde047';
   ctx.beginPath();
   ctx.ellipse(-14, -74, 5.5, 3, -0.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+
+  // 근접 공격 타격 순간 전방 3줄기 화염 발톱 베기(Claw Slash) 이펙트!
+  if (slashAlpha > 0) {
+    ctx.save();
+    for (let s = 0; s < 3; s++) {
+      ctx.strokeStyle = s === 1 ? `rgba(254, 240, 138, ${slashAlpha})` : `rgba(249, 115, 22, ${slashAlpha * 0.95})`;
+      ctx.lineWidth = s === 1 ? 5.5 : 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      const ox = -62 - s * 14;
+      const oy = -38 + s * 16;
+      ctx.moveTo(ox + 18, oy - 24);
+      ctx.quadraticCurveTo(ox - 28, oy + 12, ox - 8, oy + 58);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // 마왕 4마리가 살아있을 때 드래곤 무적 보호막 표시
   if (dragonDemons.some((d) => d.alive)) {
@@ -4806,15 +5152,6 @@ function drawDragon(b) {
     ctx.stroke();
   }
 
-  // 체력바
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(-75, -135, 150, 14);
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(-73, -133, 146 * (b.hp / b.maxHp), 10);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 12px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(`아르카디온 HP: ${b.hp}`, 0, -142);
   ctx.restore();
 }
 
@@ -5233,6 +5570,8 @@ if (window.MP) {
       dragon.ultState = 'none';
       dragon.ultTimer = 0;
       dragon.ultFlashTimer = 0;
+      dragon.eventTimer = 900;
+      dragon.meleeAnim = 0;
       dragon.demonsSummoned = false;
       dragonDemons = [];
       bossPortal = null;

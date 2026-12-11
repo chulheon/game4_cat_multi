@@ -796,6 +796,17 @@ window.MP = (function () {
       }
       return best;
     },
+    getLivingRemotePlayers() {
+      if (!isMultiplayer) return [];
+      const now = Date.now();
+      const list = [];
+      for (const p of remotePlayers.values()) {
+        if (now - (p.updatedAt || 0) > 5000) continue;
+        if (p.isDowned || p.isCleared) continue;
+        list.push({ x: p.x || 0, y: p.y || 0 });
+      }
+      return list;
+    },
     sendStageClear(stage) {
       if (!isMultiplayer) return;
       send('stage_clear', { stage });
