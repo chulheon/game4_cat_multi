@@ -236,13 +236,40 @@ let oneShotMode = false; // F4 테스트용 데미지 10000000 모드
 let easyMode = false; // 이지 모드 (10방 맞으면 처음부터, 나무/바위 증가, 무적아이템 2개)
 let stageLives = 10;
 let hitCooldown = 0; // 이지 모드 피격 후 잠깐 무적 (아이템 효과 없음)
+let isDowned = false; // 멀티플레이 보스전에서 쓰러진(부활 대기) 상태
+let reviveTargetId = null; // 현재 내가 E키로 부활시키고 있는 대상 ID
+let reviveStartMs = 0; // E키 부활 시작 시각 (5000ms 유지 시 부활)
+let lastReviveSentAt = 0;
 
 // 키보드 입력 상태
 const keys = {
   left: false,
   right: false,
   jump: false,
+  revive: false,
 };
+
+function isInAnyBossRoom() {
+  return inBossRoom || inHiddenBossRoom || inWitchRoom || inDragonRoom;
+}
+
+function getCurrentBossPlayerMaxHp() {
+  return inDragonRoom
+    ? DIFFICULTY_SETTINGS[selectedDifficulty].dragonMaxHp
+    : inWitchRoom
+      ? 1000
+      : inHiddenBossRoom
+        ? 100
+        : DIFFICULTY_SETTINGS[selectedDifficulty].playerMaxHp;
+}
+
+function cancelMyReviveHold() {
+  if (reviveTargetId && window.MP && MP.isActive()) {
+    MP.sendReviveProgress(reviveTargetId, 0);
+  }
+  reviveTargetId = null;
+  reviveStartMs = 0;
+}
 
 // 고양이(주인공) 정보
 const cat = {
@@ -390,7 +417,7 @@ function playJumpSound() {
 }
 
 function playSplashSound() {
-  if (!audioCtx || gameState === 'waiting_clear' || respawnInvincibleTimer > 0) return;
+  if (!audioCtx || isDowned || gameState === 'waiting_clear' || respawnInvincibleTimer > 0) return;
   const bufferSize = audioCtx.sampleRate * 0.18;
   const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
   const data = buffer.getChannelData(0);
@@ -776,7 +803,7 @@ btnHome.addEventListener('click', () => {
 canvas.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   initAudio();
-  if (gameState === 'playing' && inBossRoom && slashTimer === 0) {
+  if (gameState === 'playing' && !isDowned && inBossRoom && slashTimer === 0) {
     slashTimer = 12;
     playJumpSound();
     if (boss.alive && Math.abs(cat.x + cat.width / 2 - (boss.x + boss.width / 2)) < 150) {
@@ -841,7 +868,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyJ') {
-    if (e.repeat) return; // 키를 꾹 누르고 있어도 연속 공격되지 않게!
+    if (e.repeat || isDowned) return; // 키를 꾹 누르고 있어도 연속 공격되지 않게!
     if (gameState === 'playing' && (inCastleCorridor || inBossRoom || inPrismCorridor || inHiddenBossRoom || inWitchCorridor || inWitchRoom || inDragonCorridor || inDragonRoom) && slashTimer === 0) {
       slashTimer = playerJob === 'warrior' ? 30 : 6; // 전사는 0.5초(30프레임), 그 외엔 0.1초(6프레임)!
       playJumpSound();
@@ -944,6 +971,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyK') {
+    if (isDowned) return;
     if (gameState === 'playing' && (inCastleCorridor || inBossRoom || inPrismCorridor || inHiddenBossRoom || inWitchCorridor || inWitchRoom || inDragonCorridor || inDragonRoom) && ultCharge >= 10) {
       ultCharge = 0;
       slashTimer = 18;
@@ -1051,6 +1079,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyH') {
+    if (isDowned) return;
     if (gameState === 'playing' && (inCastleCorridor || inBossRoom || inPrismCorridor || inHiddenBossRoom || inWitchCorridor || inWitchRoom || inDragonCorridor || inDragonRoom) && superCharge >= 5) {
       superCharge = 0;
       playerSuperFlashTimer = 25;
@@ -1130,10 +1159,12 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.code === 'KeyE') keys.revive = true;
   if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = true;
   if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = true;
   if (e.code === 'Space') {
     e.preventDefault(); // 화면이 아래로 스크롤되지 않게 막아요
+    if (isDowned) return;
     if (gameState === 'playing' && !cat.onGround && flyTimer === 0 && !flyUsed && currentStage === 11 && !inWitchCorridor && !inWitchRoom) {
       // 프리즘 시티에서 공중에 있을 때 스페이스바를 한 번 더 누르면 10초간 비행! (1회만 가능)
       flyTimer = 600;
@@ -1147,6 +1178,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if (e.code === 'KeyE') keys.revive = false;
   if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = false;
   if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = false;
   if (e.code === 'Space') keys.jump = false;
@@ -1236,6 +1268,7 @@ if (joyBase && joyKnob) {
 }
 
 bindHoldButton('touch-jump', 'jump');
+bindHoldButton('touch-e', 'revive');
 bindTapButton('touch-j', 'KeyJ');
 bindTapButton('touch-k', 'KeyK');
 bindTapButton('touch-h', 'KeyH');
@@ -1375,6 +1408,8 @@ function generateCorridorMonsters(stage) {
 }
 
 function resetCatAndHazards(isDeathReset = false) {
+  isDowned = false;
+  cancelMyReviveHold();
   cat.x = 80;
   cat.y = GROUND_Y - cat.height;
   cat.vx = 0;
@@ -1490,7 +1525,17 @@ function resetCatAndHazards(isDeathReset = false) {
 }
 
 function triggerRestart(reason) {
-  if (respawnInvincibleTimer > 0 || gameState === 'waiting_clear') return;
+  if (isDowned || respawnInvincibleTimer > 0 || gameState === 'waiting_clear') return;
+  if (window.MP && MP.isActive() && isInAnyBossRoom()) {
+    isDowned = true;
+    playerHp = 0;
+    cat.vx = 0;
+    cancelMyReviveHold();
+    alertMessage = '💀 쓰러졌어요! 팀원이 내 위치에서 E키를 5초 누르면 부활합니다!';
+    alertTimer = 180;
+    MP.sendBossDowned(true, true, cat.x, cat.y);
+    return;
+  }
   if (easyMode && !inBossRoom && !inHiddenBossRoom && !inWitchRoom && !inDragonRoom) {
     if (hitCooldown > 0) return;
     stageLives--;
@@ -1644,10 +1689,13 @@ function _updateInternal() {
     }
   }
 
-  // 1. 고양이 좌우 이동 (관전 대기 중일 때는 내 고양이는 집 앞에 멈춰 있어요!)
+  // 1. 고양이 좌우 이동 (관전 대기 중이거나 보스전에서 쓰러진 상태면 멈춰 있어요!)
   let moveSpeed = stage.isSpace ? cat.speed * 0.8 : cat.speed;
   if (invincibleTimer > 0) moveSpeed *= 1.25;
-  if (gameState === 'waiting_clear') {
+  if (isDowned) {
+    playerHp = 0;
+    cat.vx = 0;
+  } else if (gameState === 'waiting_clear') {
     cat.vx = 0;
   } else if (keys.left) {
     cat.vx = -moveSpeed;
@@ -1660,13 +1708,13 @@ function _updateInternal() {
   }
 
   // 점프 & 10초 비행 (스페이스바 2번)
-  if (gameState !== 'waiting_clear' && flyTimer > 0) {
+  if (!isDowned && gameState !== 'waiting_clear' && flyTimer > 0) {
     flyTimer--;
     if (keys.jump) {
       cat.vy = -4.5;
       cat.onGround = false;
     }
-  } else if (gameState !== 'waiting_clear' && keys.jump && cat.onGround && !inCastleCorridor) {
+  } else if (!isDowned && gameState !== 'waiting_clear' && keys.jump && cat.onGround && !inCastleCorridor) {
     cat.vy = stage.isSpace ? JUMP_FORCE * 0.68 : JUMP_FORCE;
     cat.onGround = false;
     playJumpSound();
@@ -2414,7 +2462,7 @@ function _updateInternal() {
   }
 
   // 마왕의 방: 포탈에 들어가면 클리어!
-  if (inBossRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
+  if (!isDowned && inBossRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
     stopBgm();
     playClearSound();
     gameState = 'victory';
@@ -2496,7 +2544,7 @@ function _updateInternal() {
   }
 
   // 히든 보스방 포탈 -> 다시 하기 / 히든보스 잡기 선택 화면!
-  if (inHiddenBossRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
+  if (!isDowned && inHiddenBossRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
     stopBgm();
     playClearSound();
     afterKnight = true;
@@ -2575,7 +2623,7 @@ function _updateInternal() {
   }
 
   // 마녀의 방 포탈 -> 다시 하기 / 최종보스 잡기 선택 화면!
-  if (inWitchRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
+  if (!isDowned && inWitchRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
     stopBgm();
     playClearSound();
     afterWitch = true;
@@ -2714,7 +2762,7 @@ function _updateInternal() {
   }
 
   // 드래곤 방 포탈 클리어! (다시 하기 / 엔딩 보기 버튼 표시)
-  if (inDragonRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
+  if (!isDowned && inDragonRoom && bossPortal && isColliding(cat, bossPortal, 4)) {
     stopBgm();
     playClearSound();
     btnHiddenBoss.classList.add('hidden');
@@ -2801,7 +2849,34 @@ function _updateInternal() {
       }
     }
   }
+  // 멀티플레이 보스전 E키 5초 팀원 부활 처리
   if (window.MP && MP.isActive()) {
+    if (isInAnyBossRoom() && !isDowned && keys.revive) {
+      const target = MP.findNearestDownedPlayer(cat.x, cat.y, 80);
+      if (target) {
+        if (reviveTargetId !== target.id) {
+          reviveTargetId = target.id;
+          reviveStartMs = Date.now();
+          lastReviveSentAt = 0;
+        }
+        const now = Date.now();
+        const progress = Math.min(1, (now - reviveStartMs) / 5000);
+        if (now - lastReviveSentAt >= 75 || progress >= 1) {
+          lastReviveSentAt = now;
+          MP.sendReviveProgress(target.id, progress);
+        }
+        if (progress >= 1) {
+          MP.sendRevivePlayer(target.id);
+          reviveTargetId = null;
+          reviveStartMs = 0;
+        }
+      } else {
+        cancelMyReviveHold();
+      }
+    } else if (reviveTargetId) {
+      cancelMyReviveHold();
+    }
+
     MP.sendPlayerState({
       x: cat.x,
       y: cat.y,
@@ -2810,6 +2885,8 @@ function _updateInternal() {
       invincibleTimer: typeof invincibleTimer !== 'undefined' ? invincibleTimer : 0,
       respawnInvincible: respawnInvincibleTimer > 0,
       isCleared: gameState === 'waiting_clear' || gameState === 'clear',
+      isDowned,
+      inBossFight: isInAnyBossRoom(),
       job: playerJob,
       slashTimer,
       meleeSlashEffect,
@@ -3701,6 +3778,7 @@ function draw() {
             facing: rp.facing,
             walkAnim: rp.walkAnim,
             customColor: rp.color,
+            isDowned: rp.isDowned,
           },
           stage.isHell,
           stage.isSpace
@@ -3765,13 +3843,58 @@ function draw() {
     });
   }
   cat.customColor = window.MP && MP.isActive() ? MP.getMyColor() : null;
+  cat.isDowned = isDowned;
   ctx.save();
-  if (respawnInvincibleTimer > 0 && Math.floor(frameCount / 5) % 2 === 0) {
+  if (!isDowned && respawnInvincibleTimer > 0 && Math.floor(frameCount / 5) % 2 === 0) {
     ctx.globalAlpha = 0.35;
   }
   drawCat(cat, stage.isHell, stage.isSpace);
   ctx.restore();
   if (window.MP && MP.isActive()) {
+    if (isDowned) {
+      const myRev = MP.getMyReviveProgress();
+      ctx.save();
+      ctx.textAlign = 'center';
+      const cx = cat.x + cat.width / 2;
+      if (myRev && myRev.progress > 0) {
+        const barW = 78;
+        const barH = 8;
+        const bx = cx - barW / 2;
+        const by = cat.y - 44;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.fillRect(bx - 2, by - 16, barW + 4, barH + 20);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(bx, by, barW, barH);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(bx, by, barW * Math.min(1, myRev.progress), barH);
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillStyle = '#86efac';
+        ctx.fillText(`💚 ${(myRev.progress * 5).toFixed(1)}s / 5.0s`, cx, by - 4);
+      } else {
+        ctx.font = 'bold 11px sans-serif';
+        const label = '💀 쓰러짐 (E키 5초)';
+        const lw = ctx.measureText(label).width + 10;
+        ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
+        ctx.fillRect(cx - lw / 2, cat.y - 44, lw, 16);
+        ctx.fillStyle = '#fecaca';
+        ctx.fillText(label, cx, cat.y - 32);
+      }
+      ctx.restore();
+    } else if (isInAnyBossRoom() && !keys.revive) {
+      const near = MP.findNearestDownedPlayer(cat.x, cat.y, 80);
+      if (near) {
+        ctx.save();
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        const hint = `💚 [E] 5초 유지: ${near.name} 부활`;
+        const hw = ctx.measureText(hint).width + 14;
+        ctx.fillStyle = 'rgba(6, 78, 59, 0.92)';
+        ctx.fillRect(cat.x + cat.width / 2 - hw / 2, cat.y - 44, hw, 18);
+        ctx.fillStyle = '#a7f3d0';
+        ctx.fillText(hint, cat.x + cat.width / 2, cat.y - 31);
+        ctx.restore();
+      }
+    }
     const myName = MP.getMyName();
     const myColor = MP.getMyColor() || '#fb923c';
     if (myName) {
@@ -3982,10 +4105,16 @@ function drawCat(c, isHell = false, isSpace = false) {
   }
 
   ctx.save();
-  ctx.translate(c.x + c.width / 2, c.y + c.height / 2);
-  ctx.scale(c.facing, 1);
+  if (c.isDowned) {
+    ctx.translate(c.x + c.width / 2, c.y + c.height / 2 + 10);
+    ctx.scale(c.facing, 1);
+    ctx.rotate(-Math.PI / 2);
+  } else {
+    ctx.translate(c.x + c.width / 2, c.y + c.height / 2);
+    ctx.scale(c.facing, 1);
+  }
 
-  const legOffset = Math.sin(c.walkAnim) * 5;
+  const legOffset = c.isDowned ? 0 : Math.sin(c.walkAnim) * 5;
   const isInvincible = invincibleTimer > 0;
   const rainbowColor = `hsl(${(frameCount * 12) % 360}, 95%, 65%)`;
 
@@ -4065,11 +4194,22 @@ function drawCat(c, isHell = false, isSpace = false) {
     ctx.fill();
   }
 
-  // 눈
-  ctx.fillStyle = isHell ? '#fde047' : '#0f172a';
-  ctx.beginPath();
-  ctx.arc(15, -12, 2.5, 0, Math.PI * 2);
-  ctx.fill();
+  // 눈 (쓰러졌을 때는 X자 눈!)
+  if (c.isDowned) {
+    ctx.strokeStyle = isHell ? '#fde047' : '#0f172a';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(12, -15);
+    ctx.lineTo(18, -9);
+    ctx.moveTo(18, -15);
+    ctx.lineTo(12, -9);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = isHell ? '#fde047' : '#0f172a';
+    ctx.beginPath();
+    ctx.arc(15, -12, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 코
   ctx.fillStyle = '#f43f5e';
@@ -5057,6 +5197,64 @@ if (window.MP) {
       if (umbrellaItems[index]) {
         umbrellaItems[index].collected = true;
       }
+    },
+    onSelfRevived: (reviverName) => {
+      isDowned = false;
+      cancelMyReviveHold();
+      playerHp = getCurrentBossPlayerMaxHp();
+      respawnInvincibleTimer = 180;
+      playStarSound();
+      alertMessage = `💚 ${reviverName}님이 나를 부활시켰어요!`;
+      alertTimer = 150;
+      MP.sendBossDowned(false, isInAnyBossRoom(), cat.x, cat.y);
+    },
+    onTeammateRevived: (targetName, reviverName) => {
+      playStarSound();
+      alertMessage = `💚 ${reviverName}님이 ${targetName}님을 부활시켰어요!`;
+      alertTimer = 110;
+    },
+    onBossWipe: () => {
+      isDowned = false;
+      cancelMyReviveHold();
+      boss.hp = boss.maxHp;
+      boss.alive = true;
+      boss.talked = false;
+      hiddenBoss.hp = hiddenBoss.maxHp;
+      hiddenBoss.alive = true;
+      hiddenBoss.ultState = 'none';
+      hiddenBoss.ultTimer = 0;
+      witch.hp = witch.maxHp;
+      witch.alive = true;
+      witch.ultWarnTimer = 0;
+      witch.ultFlashTimer = 0;
+      dragon.hp = DIFFICULTY_SETTINGS[selectedDifficulty].dragonBossHp;
+      dragon.maxHp = dragon.hp;
+      dragon.alive = true;
+      dragon.ultState = 'none';
+      dragon.ultTimer = 0;
+      dragon.ultFlashTimer = 0;
+      dragon.demonsSummoned = false;
+      dragonDemons = [];
+      bossPortal = null;
+      bossProjectiles = [];
+      raindrops = [];
+      groundFires = [];
+      bossUltWarnTimer = 0;
+      bossUltFlashTimer = 0;
+      window._lastEnemySig = '';
+
+      if (isInAnyBossRoom()) {
+        cat.x = 80;
+        cat.y = GROUND_Y - cat.height;
+        cat.vx = 0;
+        cat.vy = 0;
+        cameraX = 0;
+        playerHp = getCurrentBossPlayerMaxHp();
+        respawnInvincibleTimer = 180;
+      }
+      playSplashSound();
+      alertMessage = '💀 전원 전멸! 보스 체력이 초기화되었습니다!';
+      alertTimer = 180;
     },
     onEnemySync: (data) => {
       if (!data) return;

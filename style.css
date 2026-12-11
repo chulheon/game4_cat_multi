@@ -287,6 +287,11 @@ canvas {
   background: #9333ea;
 }
 
+.touch-revive {
+  background: #059669;
+  border-color: #6ee7b7;
+}
+
 .touch-fn-group {
   display: flex;
   gap: 6px;
@@ -411,8 +416,11 @@ canvas {
 .lobby-player-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 8px 0;
+  gap: 6px;
+  margin: 6px 0;
+  max-height: 145px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .lobby-player-item {
@@ -422,8 +430,8 @@ canvas {
   background: rgba(30, 41, 59, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 10px;
-  padding: 8px 14px;
-  font-size: 15px;
+  padding: 6px 12px;
+  font-size: 14px;
   font-weight: 600;
   color: #f8fafc;
 }
@@ -438,17 +446,26 @@ canvas {
 
 .lobby-color-picker {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.lobby-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 380px;
 }
 
 .color-pick-btn {
-  width: 28px;
-  height: 28px;
+  width: 21px;
+  height: 21px;
   border-radius: 50%;
-  border: 3px solid transparent;
+  border: 2.5px solid transparent;
   cursor: pointer;
   transition: transform 0.15s, border-color 0.15s, opacity 0.15s;
 }

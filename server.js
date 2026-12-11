@@ -5,7 +5,7 @@ const os = require('os');
 const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 1964;
-const MAX_PLAYERS = 4;
+const MAX_PLAYERS = 25;
 
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -120,6 +120,37 @@ function getAvailableColorIndex(room) {
   return 0;
 }
 
+function resetRoomBossDowned(room) {
+  room.wipeEpoch = (room.wipeEpoch || 0) + 1;
+  for (const p of room.players.values()) {
+    p.isDowned = false;
+    p.inBossFight = false;
+  }
+}
+
+function checkBossWipe(room) {
+  if (!room || room.state !== 'playing' || room.players.size === 0) return false;
+  const now = Date.now();
+  if (now - (room.lastWipeAt || 0) < 1500) return false;
+
+  let downedCount = 0;
+  for (const p of room.players.values()) {
+    if (p.isDowned) downedCount += 1;
+  }
+
+  // 방 안의 모든 플레이어가 보스전에서 쓰러지면 전멸 -> 보스 체력 초기화 & 전원 재도전!
+  if (downedCount > 0 && downedCount >= room.players.size) {
+    room.lastWipeAt = now;
+    room.wipeEpoch = (room.wipeEpoch || 0) + 1;
+    for (const p of room.players.values()) {
+      p.isDowned = false;
+    }
+    broadcastRoom(room, 'boss_wipe', { wipeEpoch: room.wipeEpoch });
+    return true;
+  }
+  return false;
+}
+
 function leaveCurrentRoom(client) {
   if (!client.roomCode) return;
   const room = rooms.get(client.roomCode);
@@ -140,6 +171,8 @@ function leaveCurrentRoom(client) {
 
   broadcastRoom(room, 'player_left', { playerId: client.id });
   broadcastRoom(room, 'room_update', { room: serializeRoom(room) });
+
+  checkBossWipe(room);
 
   // 남은 인원이 모두 이미 도착한 상태라면 즉시 스테이지 클리어 처리
   if (
@@ -240,7 +273,7 @@ wss.on('connection', (ws) => {
         return;
       }
       if (room.players.size >= MAX_PLAYERS) {
-        send(ws, 'error_msg', { message: '방이 가득 찼습니다. (최대 4명)' });
+        send(ws, 'error_msg', { message: `방이 가득 찼습니다. (최대 ${MAX_PLAYERS}명)` });
         return;
       }
 
@@ -300,9 +333,11 @@ wss.on('connection', (ws) => {
       room.clearedStage = 0;
       room.clearedPlayers = new Set();
       room.seed = Math.floor(Math.random() * 1000000);
+      resetRoomBossDowned(room);
       broadcastRoom(room, 'game_started', {
         stage: room.stage,
         seed: room.seed,
+        wipeEpoch: room.wipeEpoch || 0,
         difficulty: room.difficulty,
         easyMode: room.easyMode,
         room: serializeRoom(room),
@@ -311,6 +346,18 @@ wss.on('connection', (ws) => {
     }
 
     if (type === 'player_state') {
+      const me = room.players.get(client.id);
+      if (me && msg.state) {
+        if (typeof msg.state.inBossFight === 'boolean') {
+          me.inBossFight = msg.state.inBossFight;
+        }
+        if (typeof msg.state.isDowned === 'boolean') {
+          me.isDowned = msg.state.isDowned;
+          if (me.isDowned) {
+            if (checkBossWipe(room)) return;
+          }
+        }
+      }
       broadcastRoom(
         room,
         'player_state',
@@ -320,6 +367,52 @@ wss.on('connection', (ws) => {
         },
         client.id
       );
+      return;
+    }
+
+    if (type === 'boss_downed') {
+      const me = room.players.get(client.id);
+      if (me) {
+        me.isDowned = Boolean(msg.isDowned);
+        me.inBossFight = Boolean(msg.inBossFight);
+        broadcastRoom(
+          room,
+          'player_downed_state',
+          {
+            playerId: client.id,
+            isDowned: me.isDowned,
+            x: msg.x,
+            y: msg.y,
+          },
+          client.id
+        );
+        checkBossWipe(room);
+      }
+      return;
+    }
+
+    if (type === 'revive_progress') {
+      const me = room.players.get(client.id);
+      broadcastRoom(room, 'revive_progress', {
+        reviverId: client.id,
+        reviverName: me ? me.name : '고양이',
+        targetId: msg.targetId,
+        progress: Number(msg.progress) || 0,
+      });
+      return;
+    }
+
+    if (type === 'revive_player') {
+      const reviver = room.players.get(client.id);
+      const target = room.players.get(msg.targetId);
+      if (!reviver || reviver.isDowned || !target || !target.isDowned) return;
+      target.isDowned = false;
+      broadcastRoom(room, 'player_revived', {
+        targetId: target.id,
+        targetName: target.name,
+        reviverId: client.id,
+        reviverName: reviver.name,
+      });
       return;
     }
 
@@ -342,6 +435,9 @@ wss.on('connection', (ws) => {
     }
 
     if (type === 'enemy_sync') {
+      if (msg.data && typeof msg.data.wipeEpoch === 'number' && msg.data.wipeEpoch !== (room.wipeEpoch || 0)) {
+        return; // 전멸 직전의 이전 에포크 패킷 무시
+      }
       broadcastRoom(room, 'enemy_sync', { data: msg.data }, client.id);
       return;
     }
@@ -379,9 +475,11 @@ wss.on('connection', (ws) => {
       room.clearedStage = 0;
       room.clearedPlayers = new Set();
       room.seed = Math.floor(Math.random() * 1000000);
+      resetRoomBossDowned(room);
       broadcastRoom(room, 'next_stage', {
         stage: room.stage,
         seed: room.seed,
+        wipeEpoch: room.wipeEpoch || 0,
       });
       return;
     }
@@ -390,6 +488,7 @@ wss.on('connection', (ws) => {
       if (room.hostId !== client.id) return;
       room.state = 'lobby';
       room.clearedStage = 0;
+      resetRoomBossDowned(room);
       broadcastRoom(room, 'returned_lobby', { room: serializeRoom(room) });
     }
   });

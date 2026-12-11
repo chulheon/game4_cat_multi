@@ -1,18 +1,27 @@
 // 멀티플레이어 WebSocket 클라이언트 및 대기실/동기화 관리
 window.MP = (function () {
-  const PLAYER_COLORS = ['#fb923c', '#38bdf8', '#4ade80', '#f472b6'];
+  const PLAYER_COLORS = [
+    '#fb923c', '#38bdf8', '#4ade80', '#f472b6', '#facc15',
+    '#a78bfa', '#f87171', '#2dd4bf', '#e879f9', '#a3e635',
+    '#60a5fa', '#fb7185', '#34d399', '#c084fc', '#fbbf24',
+    '#22d3ee', '#f97316', '#818cf8', '#ec4899', '#84cc16',
+    '#14b8a6', '#ef4444', '#eab308', '#d946ef', '#e2e8f0',
+  ];
 
   let ws = null;
   let clientId = null;
   let currentRoom = null;
   let isMultiplayer = false;
   let currentSeed = 12345;
+  let currentWipeEpoch = 0;
   let lastSendTime = 0;
   let spectateIndex = 0;
   let clearedInfo = { clearedCount: 1, totalCount: 1 };
 
   /** @type {Map<string, object>} */
   const remotePlayers = new Map();
+  /** @type {Map<string, { reviverId: string, reviverName: string, progress: number, updatedAt: number }>} */
+  const activeRevives = new Map();
 
   // DOM 요소
   const elNickname = document.getElementById('mp-nickname');
@@ -32,9 +41,28 @@ window.MP = (function () {
   const btnLobbyStart = document.getElementById('btn-lobby-start');
   const btnLobbyLeave = document.getElementById('btn-lobby-leave');
   const elLobbyWaitMsg = document.getElementById('lobby-wait-msg');
-  const colorPickBtns = document.querySelectorAll('.color-pick-btn');
+  const elColorSwatches = document.getElementById('lobby-color-swatches');
   const elLobbyStageBox = document.getElementById('lobby-stage-box');
   const elLobbyStageSelect = document.getElementById('lobby-stage-select');
+
+  // 25가지 색상 선택 버튼 동적 생성
+  const colorPickBtns = [];
+  if (elColorSwatches) {
+    PLAYER_COLORS.forEach((hex, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'color-pick-btn';
+      btn.dataset.color = String(idx);
+      btn.style.background = hex;
+      btn.title = `색상 ${idx + 1}`;
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        send('select_color', { colorIndex: idx });
+      });
+      elColorSwatches.appendChild(btn);
+      colorPickBtns.push(btn);
+    });
+  }
 
   // 게임 콜백 (game.js에서 등록)
   let callbacks = {
@@ -45,6 +73,9 @@ window.MP = (function () {
     onReturnLobby: null,
     onItemCollected: null,
     onEnemySync: null,
+    onSelfRevived: null,
+    onTeammateRevived: null,
+    onBossWipe: null,
     getDifficulty: () => 1,
     getEasyMode: () => false,
   };
@@ -225,9 +256,11 @@ window.MP = (function () {
         case 'game_started':
           currentRoom = msg.room;
           currentSeed = msg.seed;
+          currentWipeEpoch = msg.wipeEpoch || 0;
           spectateIndex = 0;
           clearedInfo = { clearedCount: 0, totalCount: msg.room?.players?.length || 1 };
           remotePlayers.clear();
+          activeRevives.clear();
           screenLobby.classList.add('hidden');
           screenStart.classList.add('hidden');
           if (callbacks.onGameStart) {
@@ -268,6 +301,68 @@ window.MP = (function () {
           }
           break;
 
+        case 'player_downed_state':
+          if (msg.playerId && msg.playerId !== clientId) {
+            const existing = remotePlayers.get(msg.playerId) || {};
+            const roomPlayer = currentRoom?.players?.find((p) => p.id === msg.playerId);
+            remotePlayers.set(msg.playerId, {
+              ...existing,
+              isDowned: Boolean(msg.isDowned),
+              x: typeof msg.x === 'number' ? msg.x : existing.x,
+              y: typeof msg.y === 'number' ? msg.y : existing.y,
+              targetX: typeof msg.x === 'number' ? msg.x : existing.targetX,
+              targetY: typeof msg.y === 'number' ? msg.y : existing.targetY,
+              id: msg.playerId,
+              name: roomPlayer ? roomPlayer.name : existing.name || '고양이',
+              colorIndex: roomPlayer ? roomPlayer.colorIndex : existing.colorIndex || 0,
+              updatedAt: Date.now(),
+            });
+          }
+          break;
+
+        case 'revive_progress':
+          if (msg.targetId) {
+            if ((msg.progress || 0) <= 0) {
+              activeRevives.delete(msg.targetId);
+            } else {
+              activeRevives.set(msg.targetId, {
+                reviverId: msg.reviverId,
+                reviverName: msg.reviverName || '고양이',
+                progress: Math.min(1, Number(msg.progress) || 0),
+                updatedAt: Date.now(),
+              });
+            }
+          }
+          break;
+
+        case 'player_revived':
+          if (msg.targetId) {
+            activeRevives.delete(msg.targetId);
+            if (msg.targetId === clientId) {
+              if (callbacks.onSelfRevived) {
+                callbacks.onSelfRevived(msg.reviverName || '팀원');
+              }
+            } else {
+              const rp = remotePlayers.get(msg.targetId);
+              if (rp) rp.isDowned = false;
+              if (callbacks.onTeammateRevived) {
+                callbacks.onTeammateRevived(msg.targetName || '팀원', msg.reviverName || '팀원');
+              }
+            }
+          }
+          break;
+
+        case 'boss_wipe':
+          if (typeof msg.wipeEpoch === 'number') currentWipeEpoch = msg.wipeEpoch;
+          activeRevives.clear();
+          for (const rp of remotePlayers.values()) {
+            rp.isDowned = false;
+          }
+          if (callbacks.onBossWipe) {
+            callbacks.onBossWipe();
+          }
+          break;
+
         case 'stage_progress':
           clearedInfo = {
             clearedCount: msg.clearedCount || 1,
@@ -286,7 +381,9 @@ window.MP = (function () {
 
         case 'next_stage':
           currentSeed = msg.seed;
+          if (typeof msg.wipeEpoch === 'number') currentWipeEpoch = msg.wipeEpoch;
           spectateIndex = 0;
+          activeRevives.clear();
           clearedInfo = { clearedCount: 0, totalCount: currentRoom?.players?.length || 1 };
           for (const p of remotePlayers.values()) {
             p.isCleared = false;
@@ -348,7 +445,7 @@ window.MP = (function () {
   function renderLobby() {
     if (!currentRoom) return;
     elLobbyCode.textContent = currentRoom.code;
-    elLobbySettings.textContent = `난이도: ${currentRoom.difficulty}단계${currentRoom.easyMode ? ' (이지 모드 ON)' : ''}`;
+    elLobbySettings.textContent = `인원: ${currentRoom.players.length} / 25명  ·  난이도: ${currentRoom.difficulty}단계${currentRoom.easyMode ? ' (이지 모드 ON)' : ''}`;
 
     const isHost = currentRoom.hostId === clientId;
     btnLobbyStart.classList.toggle('hidden', !isHost);
@@ -450,13 +547,6 @@ window.MP = (function () {
     });
   }
 
-  colorPickBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (btn.disabled) return;
-      send('select_color', { colorIndex: Number(btn.dataset.color) });
-    });
-  });
-
   if (btnLobbyLeave) {
     btnLobbyLeave.addEventListener('click', () => {
       send('leave_room');
@@ -528,7 +618,7 @@ window.MP = (function () {
 
       if (typeof drawCatFn === 'function') {
         ctx.save();
-        const isBlinkOff = p.respawnInvincible && Math.floor(Date.now() / 80) % 2 === 0;
+        const isBlinkOff = !p.isDowned && p.respawnInvincible && Math.floor(Date.now() / 80) % 2 === 0;
         ctx.globalAlpha = isBlinkOff ? 0.3 : 0.9;
         drawCatFn({
           x: wx,
@@ -540,10 +630,42 @@ window.MP = (function () {
           job: p.job || null,
           slashTimer: p.slashTimer || 0,
           meleeSlashEffect: p.meleeSlashEffect || 0,
-          projectiles: p.projectiles || [],
+          projectiles: p.isDowned ? [] : p.projectiles || [],
+          isDowned: Boolean(p.isDowned),
           color,
         });
         p.prevInvincibleTimer = p.invincibleTimer || 0;
+        ctx.restore();
+      }
+
+      // 쓰러진 상태 & 부활 게이지 표시
+      if (p.isDowned) {
+        const rev = getReviveProgressFor(pid);
+        ctx.save();
+        ctx.textAlign = 'center';
+        if (rev && rev.progress > 0) {
+          const barW = 78;
+          const barH = 8;
+          const bx = wx + 20 - barW / 2;
+          const by = wy - 44;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+          ctx.fillRect(bx - 2, by - 16, barW + 4, barH + 20);
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(bx, by, barW, barH);
+          ctx.fillStyle = '#22c55e';
+          ctx.fillRect(bx, by, barW * Math.min(1, rev.progress), barH);
+          ctx.font = 'bold 11px sans-serif';
+          ctx.fillStyle = '#86efac';
+          ctx.fillText(`💚 ${(rev.progress * 5).toFixed(1)}s / 5.0s`, wx + 20, by - 4);
+        } else {
+          ctx.font = 'bold 11px sans-serif';
+          const label = '💀 쓰러짐 (E키 5초)';
+          const lw = ctx.measureText(label).width + 10;
+          ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
+          ctx.fillRect(wx + 20 - lw / 2, wy - 44, lw, 16);
+          ctx.fillStyle = '#fecaca';
+          ctx.fillText(label, wx + 20, wy - 32);
+        }
         ctx.restore();
       }
 
@@ -560,9 +682,23 @@ window.MP = (function () {
     }
   }
 
+  function getReviveProgressFor(playerId) {
+    if (!playerId) return null;
+    const info = activeRevives.get(playerId);
+    if (!info) return null;
+    if (Date.now() - info.updatedAt > 600) {
+      activeRevives.delete(playerId);
+      return null;
+    }
+    return info;
+  }
+
   return {
     registerCallbacks(cb) {
       callbacks = { ...callbacks, ...cb };
+    },
+    getClientId() {
+      return clientId;
     },
     isActive() {
       return isMultiplayer;
@@ -625,7 +761,40 @@ window.MP = (function () {
     },
     sendEnemySync(data) {
       if (!isMultiplayer) return;
-      send('enemy_sync', { data });
+      send('enemy_sync', { data: { ...data, wipeEpoch: currentWipeEpoch } });
+    },
+    sendBossDowned(isDowned, inBossFight, x, y) {
+      if (!isMultiplayer) return;
+      send('boss_downed', { isDowned, inBossFight, x, y });
+    },
+    sendReviveProgress(targetId, progress) {
+      if (!isMultiplayer) return;
+      send('revive_progress', { targetId, progress });
+    },
+    sendRevivePlayer(targetId) {
+      if (!isMultiplayer) return;
+      send('revive_player', { targetId });
+    },
+    getMyReviveProgress() {
+      return getReviveProgressFor(clientId);
+    },
+    findNearestDownedPlayer(myX, myY, maxDist = 75) {
+      if (!isMultiplayer) return null;
+      const now = Date.now();
+      let best = null;
+      let bestDist = Infinity;
+      for (const [pid, p] of remotePlayers.entries()) {
+        if (!p.isDowned) continue;
+        if (now - (p.updatedAt || 0) > 5000) continue;
+        const dx = (p.x || 0) - myX;
+        const dy = (p.y || 0) - myY;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= maxDist && dist < bestDist) {
+          bestDist = dist;
+          best = { id: pid, name: p.name || '팀원', x: p.x || 0, y: p.y || 0, dist };
+        }
+      }
+      return best;
     },
     sendStageClear(stage) {
       if (!isMultiplayer) return;
